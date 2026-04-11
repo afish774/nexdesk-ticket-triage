@@ -16,6 +16,7 @@ from .graders import (
     grade_resolve_step1,
     grade_resolve_step2,
     grade_resolve_step3,
+    grade_crisis_surge,
 )
 
 _EPS = 0.001  # For strict (0, 1) clamping
@@ -72,7 +73,7 @@ TASK_CONFIGS = {
         "difficulty": "hard",
         "base_sla_minutes": 5,
         "is_batch": True,
-        "max_reward_per_step": {i: 0.12 for i in range(1, 11)},
+        "max_reward_per_step": {i: 0.10 for i in range(1, 11)},
     },
 }
 
@@ -208,6 +209,13 @@ class NexDeskEnv:
 
         # Final clamp to strictly (0, 1)
         reward = _strict_clamp(reward)
+
+        # Track confidence calibration
+        confidence = action.get("confidence")
+        if confidence is not None:
+            sess["confidence_history"].append(float(confidence))
+            sess["accuracy_history"].append(float(reward))
+
         sess["total_reward"] += reward
         sess["rewards"].append(reward)
 
@@ -233,11 +241,13 @@ class NexDeskEnv:
         sess["done"] = done
 
         if done:
+            if not cfg.get("is_batch"):
+                sess["tickets_resolved"] = 1
             try:
                 self._metrics.record_episode(
                     task=task,
                     total_reward=sess["total_reward"],
-                    tickets_resolved=sess.get("tickets_resolved", 1),
+                    tickets_resolved=sess["tickets_resolved"],
                     sla_breaches=sess["sla_breaches"],
                     confidence_calibration=self._compute_calibration(sess),
                 )
@@ -297,24 +307,7 @@ class NexDeskEnv:
                 else:
                     return grade_resolve_step3(action, ticket)
             if task == "crisis_surge":
-                # Simple grader for crisis_surge (priority + category + team)
-                score = 0.0
-                pred_priority = (action.get("priority") or "").strip().lower()
-                if pred_priority == ticket["gt_priority"]:
-                    score += 0.03
-                elif pred_priority in ticket.get("gt_priority_ok", []):
-                    score += 0.015
-                pred_category = (action.get("category") or "").strip().lower()
-                if pred_category == ticket["gt_category"]:
-                    score += 0.03
-                elif pred_category in ticket.get("gt_category_ok", []):
-                    score += 0.015
-                pred_team = (action.get("team") or "").strip().lower()
-                if pred_team == ticket["gt_team"]:
-                    score += 0.04
-                elif pred_team in ticket.get("gt_team_ok", []):
-                    score += 0.02
-                return _strict_clamp(score)
+                return grade_crisis_surge(action, ticket)
             return _EPS
         except Exception as e:
             logger.error(f"Reward computation failed: {e}")

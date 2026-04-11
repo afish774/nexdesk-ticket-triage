@@ -1,7 +1,7 @@
 """
 NexDesk — Baseline Inference Script
 =====================================
-Runs an LLM agent against all 3 NexDesk tasks and logs results in
+Runs an LLM agent against all 4 NexDesk tasks and logs results in
 the mandatory OpenEnv format.
 
 Environment variables:
@@ -13,11 +13,15 @@ Environment variables:
 
 import json
 import os
+import sys
 import textwrap
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 from openai import OpenAI
+from dotenv import load_dotenv
+
+load_dotenv()  # Load configuration from .env file
 
 # ─────────────────────────────────────────────
 # Config
@@ -26,6 +30,8 @@ from openai import OpenAI
 API_BASE_URL = os.getenv("API_BASE_URL", "https://router.huggingface.co/v1")
 MODEL_NAME = os.getenv("MODEL_NAME", "Qwen/Qwen2.5-72B-Instruct")
 HF_TOKEN = os.getenv("HF_TOKEN")
+if HF_TOKEN is None:
+    raise ValueError("HF_TOKEN environment variable is required")
 ENV_BASE_URL = os.getenv("ENV_BASE_URL", "http://localhost:7860").rstrip("/")
 
 BENCHMARK = "nexdesk-ticket-triage"
@@ -34,7 +40,7 @@ TEMPERATURE = 0.2
 MAX_TOKENS = 512
 SUCCESS_THRESHOLD = 0.5
 
-TASKS = ["ticket_classify", "ticket_route", "ticket_resolve"]
+TASKS = ["ticket_classify", "ticket_route", "ticket_resolve", "crisis_surge"]
 
 # ─────────────────────────────────────────────
 # Log helpers  (MANDATORY FORMAT — do not change)
@@ -54,10 +60,10 @@ def log_step(step: int, action: str, reward: float, done: bool, error: Optional[
     )
 
 
-def log_end(success: bool, steps: int, score: float, rewards: List[float]) -> None:
+def log_end(success: bool, steps: int, rewards: List[float]) -> None:
     rewards_str = ",".join(f"{r:.2f}" for r in rewards)
     print(
-        f"[END] success={str(success).lower()} steps={steps} score={score:.2f} rewards={rewards_str}",
+        f"[END] success={str(success).lower()} steps={steps} rewards={rewards_str}",
         flush=True,
     )
 
@@ -155,6 +161,19 @@ def build_prompt(obs: Dict[str, Any], step: int) -> str:
                   "sla_hours": <estimated hours to resolve as integer>
                 }
             """).strip()
+
+    elif task == "crisis_surge":
+        instructions = textwrap.dedent("""
+            CRISIS MODE: You are triaging tickets during a production outage surge.
+            Classify this ticket as quickly and accurately as possible.
+            Return JSON with exactly these fields:
+            {
+              "priority": "<low|medium|high|critical>",
+              "category": "<network|hardware|software|access|security|other>",
+              "team": "<helpdesk|network-ops|sysadmin|security|dev>"
+            }
+        """).strip()
+
     else:
         instructions = '{"priority": "medium", "category": "other"}'
 
@@ -181,7 +200,7 @@ def get_action(client: OpenAI, obs: Dict[str, Any], step: int) -> Dict[str, Any]
                 raw = raw[4:]
         return json.loads(raw.strip())
     except Exception as e:
-        print(f"[DEBUG] LLM error at step {step}: {e}", flush=True)
+        print(f"[DEBUG] LLM error at step {step}: {e}", file=sys.stderr, flush=True)
         # Fallback defaults
         return {"priority": "medium", "category": "other"}
 
@@ -191,12 +210,11 @@ def get_action(client: OpenAI, obs: Dict[str, Any], step: int) -> Dict[str, Any]
 # ─────────────────────────────────────────────
 
 
-def run_task(client: OpenAI, task: str) -> None:
+def run_task(client: OpenAI, task: str) -> Tuple[str, float, bool]:
     rewards: List[float] = []
     steps_taken = 0
     score = 0.0
     success = False
-    session_id = ""
     error_msg = None
 
     log_start(task=task, env=BENCHMARK, model=MODEL_NAME)
@@ -218,10 +236,11 @@ def run_task(client: OpenAI, task: str) -> None:
                 done = bool(result["done"])
                 error_msg = None
             except Exception as e:
-                reward = 0.0
+                reward = 0.001
                 done = True
                 error_msg = str(e)[:100]
 
+            reward = max(0.001, min(0.999, round(reward, 4)))
             rewards.append(reward)
             steps_taken = step
             log_step(step=step, action=action_str, reward=reward, done=done, error=error_msg)
@@ -229,20 +248,23 @@ def run_task(client: OpenAI, task: str) -> None:
             if done:
                 break
 
-        score = sum(rewards) / max(len(rewards), 1)
+        score = sum(rewards)
         score = round(max(0.001, min(0.999, score)), 4)  # strictly (0, 1)
         success = score >= SUCCESS_THRESHOLD
 
     except Exception as e:
-        error_msg = str(e)[:100]
+        print(f"[DEBUG] Task {task} failed: {e}", file=sys.stderr, flush=True)
         if not rewards:
-            rewards = [0.0]
+            rewards = [0.001]
         steps_taken = steps_taken or 1
-        score = 0.0
+        score = 0.001
         success = False
-        print(f"[DEBUG] Task {task} failed: {e}", flush=True)
 
-    log_end(success=success, steps=steps_taken, score=score, rewards=rewards)
+    finally:
+        rewards = [max(0.001, min(0.999, round(r, 4))) for r in rewards]
+        log_end(success=success, steps=steps_taken, rewards=rewards)
+
+    return task, score, success
 
 
 # ─────────────────────────────────────────────
@@ -252,10 +274,24 @@ def run_task(client: OpenAI, task: str) -> None:
 
 def main():
     client = OpenAI(base_url=API_BASE_URL, api_key=HF_TOKEN)
-
+    results = []
     for task in TASKS:
-        run_task(client, task)
+        result = run_task(client, task)
+        results.append(result)
         print("", flush=True)  # blank line between tasks
+
+    print("=" * 50, flush=True)
+    print("SUMMARY", flush=True)
+    print("=" * 50, flush=True)
+    for task, score, success in results:
+        status = "PASS" if success else "FAIL"
+        print(f"  {task}: {score:.2f} [{status}]", flush=True)
+    total = sum(s for _, s, _ in results)
+    avg = total / len(results) if results else 0.0
+    passes = sum(1 for _, _, ok in results if ok)
+    print(f"\nTotal: {total:.2f} / {len(results)}", flush=True)
+    print(f"Average: {avg:.2f}", flush=True)
+    print(f"Success rate: {passes}/{len(results)}", flush=True)
 
 
 if __name__ == "__main__":

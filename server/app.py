@@ -7,7 +7,7 @@ import logging
 import traceback
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, Request, status, Body
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -109,7 +109,7 @@ def health() -> Dict[str, Any]:
 
 
 @app.post("/reset")
-def reset(req: ResetRequest = ResetRequest()) -> Dict[str, Any]:
+def reset(req: ResetRequest = Body(default_factory=ResetRequest)) -> Dict[str, Any]:
     try:
         result = env.reset(task=req.task)
         logger.info(f"Reset: task={req.task}, session_id={result.get('session_id', 'unknown')}")

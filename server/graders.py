@@ -175,3 +175,29 @@ def grade_resolve_step3(action: Dict[str, Any], ticket: Dict[str, Any]) -> float
     score += 0.10 * _sla_score(sla, ticket.get("gt_sla_hours", 8))
 
     return _strict(score)
+
+
+# ─────────────────────────────────────────────
+# Task 4: crisis_surge  (hard, batch)
+# Max score per step: 0.10
+# Components: priority (0.03) + category (0.03) + team (0.04)
+# ─────────────────────────────────────────────
+
+def grade_crisis_surge(action: Dict[str, Any], ticket: Dict[str, Any]) -> float:
+    score = 0.0
+    pred_priority = (action.get("priority") or "").strip().lower()
+    if pred_priority == ticket["gt_priority"]:
+        score += 0.03
+    elif pred_priority in ticket.get("gt_priority_ok", []):
+        score += 0.015
+    pred_category = (action.get("category") or "").strip().lower()
+    if pred_category == ticket["gt_category"]:
+        score += 0.03
+    elif pred_category in ticket.get("gt_category_ok", []):
+        score += 0.015
+    pred_team = (action.get("team") or "").strip().lower()
+    if pred_team == ticket["gt_team"]:
+        score += 0.04
+    elif pred_team in ticket.get("gt_team_ok", []):
+        score += 0.02
+    return _strict(score)
