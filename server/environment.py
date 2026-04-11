@@ -19,12 +19,12 @@ from .graders import (
     grade_crisis_surge,
 )
 
-_EPS = 0.001  # For strict (0, 1) clamping
+_EPS = 0.01  # For strict (0, 1) clamping
 
 
 def _strict_clamp(score: float) -> float:
     """Clamp score to strictly open interval (0, 1)."""
-    return round(max(_EPS, min(1.0 - _EPS, score)), 4)
+    return round(max(0.01, min(0.99, score)), 4)
 
 
 from .tickets import TICKETS
@@ -205,7 +205,7 @@ class NexDeskEnv:
             reward = self._compute_reward(task, step, merged, ticket)
         except Exception as e:
             logger.error(f"Reward computation error: {e}")
-            reward = _EPS
+            reward = 0.01
 
         # Final clamp to strictly (0, 1)
         reward = _strict_clamp(reward)

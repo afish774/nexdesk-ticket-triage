@@ -5,12 +5,12 @@ All graders are deterministic given the same input.
 """
 from typing import Any, Dict
 
-_EPS = 0.001  # minimum non-zero score / distance from 1.0
+_EPS = 0.01  # minimum non-zero score / distance from 1.0
 
 
 def _strict(score: float) -> float:
     """Clamp score to strictly open interval (0, 1) — validator requirement."""
-    return round(max(_EPS, min(1.0 - _EPS, score)), 4)
+    return round(max(0.01, min(0.99, score)), 4)
 
 
 # ─────────────────────────────────────────────
@@ -102,7 +102,7 @@ def grade_route_step2(action: Dict[str, Any], ticket: Dict[str, Any]) -> float:
         return _strict(0.15)
     if pred_system:
         return _strict(0.07)
-    return _EPS
+    return 0.01
 
 
 # ─────────────────────────────────────────────

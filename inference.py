@@ -23,6 +23,9 @@ from dotenv import load_dotenv
 
 load_dotenv()  # Load configuration from .env file
 
+_REWARD_MIN = 0.01   # safe lower bound — prints as 0.01 not 0.00
+_REWARD_MAX = 0.99   # safe upper bound — prints as 0.99 not 1.00
+
 # ─────────────────────────────────────────────
 # Config
 # ─────────────────────────────────────────────
@@ -236,11 +239,11 @@ def run_task(client: OpenAI, task: str) -> Tuple[str, float, bool]:
                 done = bool(result["done"])
                 error_msg = None
             except Exception as e:
-                reward = 0.001
+                reward = _REWARD_MIN
                 done = True
                 error_msg = str(e)[:100]
 
-            reward = max(0.001, min(0.999, round(reward, 4)))
+            reward = max(_REWARD_MIN, min(_REWARD_MAX, round(reward, 4)))
             rewards.append(reward)
             steps_taken = step
             log_step(step=step, action=action_str, reward=reward, done=done, error=error_msg)
@@ -249,19 +252,19 @@ def run_task(client: OpenAI, task: str) -> Tuple[str, float, bool]:
                 break
 
         score = sum(rewards)
-        score = round(max(0.001, min(0.999, score)), 4)  # strictly (0, 1)
+        score = round(max(_REWARD_MIN, min(_REWARD_MAX, score)), 4)  # strictly (0, 1)
         success = score >= SUCCESS_THRESHOLD
 
     except Exception as e:
         print(f"[DEBUG] Task {task} failed: {e}", file=sys.stderr, flush=True)
         if not rewards:
-            rewards = [0.001]
+            rewards = [_REWARD_MIN]
         steps_taken = steps_taken or 1
-        score = 0.001
+        score = _REWARD_MIN
         success = False
 
     finally:
-        rewards = [max(0.001, min(0.999, round(r, 4))) for r in rewards]
+        rewards = [max(_REWARD_MIN, min(_REWARD_MAX, round(r, 4))) for r in rewards]
         log_end(success=success, steps=steps_taken, rewards=rewards)
 
     return task, score, success
